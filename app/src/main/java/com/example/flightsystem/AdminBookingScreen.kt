@@ -1,6 +1,7 @@
 
 package com.example.flightsystem
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,7 +32,14 @@ fun AdminBookingScreen(
         FlightDetailsScreen(
             flight = flight,
             userId = userId,
-            onReservationComplete = onReservationComplete,
+            onReservationComplete = { _ ->
+                Toast.makeText(
+                    context,
+                    "Reservation created successfully!",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+            },
             onBack = { selectedUserId = null }
         )
     } else {

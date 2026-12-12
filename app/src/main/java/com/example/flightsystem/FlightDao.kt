@@ -30,5 +30,24 @@ interface FlightDao {
 
     //maryam
     @Query("SELECT * FROM flights WHERE id = :flightId")
-    suspend fun getFlightByID(flightId: Int): Flight?
+    suspend fun getFlightByID(flightId: Int): Flight
+
+    @Query("""
+    SELECT * FROM flights
+    WHERE destination = :destination
+    AND departure_time > :currentTime
+    AND (:startTime IS NULL OR departure_time >= :startTime)
+    AND (:endTime IS NULL OR departure_time < :endTime)
+    ORDER BY departure_time ASC
+""")
+    suspend fun searchFlights(
+        destination: String,
+        currentTime: Long,
+        startTime: Long?,
+        endTime: Long?
+    ): List<Flight>
+
+
+
+
 }

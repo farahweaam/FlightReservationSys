@@ -11,10 +11,10 @@ interface ReservationDao {
     @Insert
     suspend fun insertReservation(reservation: Reservation)
 
-    @Query("SELECT * FROM reservations WHERE userId= :uid")
+    @Query("SELECT * FROM reservations WHERE userId= :uid ORDER BY id DESC")
     suspend fun getReservationByUserID(uid: Int): List<Reservation>?
 
-    @Query("SELECT * FROM reservations WHERE userId= :uid LIMIT 1")
+    @Query("SELECT * FROM reservations WHERE userId= :uid ORDER BY id DESC LIMIT 1 ")
     suspend fun getLastReservationByUserID(uid: Int): Reservation?
 
     @Update
@@ -34,6 +34,8 @@ interface ReservationDao {
 
     @Query("SELECT * FROM reservations")
     suspend fun getAllReservations(): List<Reservation>
+
+
 
 
 
