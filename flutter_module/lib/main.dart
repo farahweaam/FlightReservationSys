@@ -138,15 +138,7 @@ class _FlyMateHomePageState extends State<FlyMateHomePage> {
     }
   }
 
-  void _showComingSoon(BuildContext context, String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$feature is coming soon!'),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: FlyMateColors.ocean,
-      ),
-    );
-  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -227,8 +219,16 @@ class _FlyMateHomePageState extends State<FlyMateHomePage> {
                     icon: Icons.notifications_active_rounded,
                     color: FlyMateColors.sand,
                     iconColor: const Color(0xFF9A7044),
-                    onTap: () =>
-                        _showComingSoon(context, 'Travel Reminders'),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => ReminderPlannerScreen(
+                            flights: _upcomingFlights,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                   _FeatureCard(
                     title: 'Travel Journal',
@@ -236,8 +236,14 @@ class _FlyMateHomePageState extends State<FlyMateHomePage> {
                     icon: Icons.menu_book_rounded,
                     color: const Color(0xFFFCE7E2),
                     iconColor: const Color(0xFFC76D5C),
-                    onTap: () =>
-                        _showComingSoon(context, 'Travel Journal'),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const TravelJournalScreen(),
+                        ),
+                      );
+                    },
                   ),
                 ]),
                 gridDelegate:
@@ -1251,6 +1257,78 @@ class PackingCategory {
   }
 }
 
+
+//reminders
+
+class TravelReminder {
+  final int id;
+  final int reservationId;
+  String title;
+  String description;
+  int scheduledTime;
+
+  TravelReminder({
+    required this.id,
+    required this.reservationId,
+    required this.title,
+    required this.description,
+    required this.scheduledTime,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'reservationId': reservationId,
+    'title': title,
+    'description': description,
+    'scheduledTime': scheduledTime,
+  };
+
+  factory TravelReminder.fromJson(Map<String, dynamic> json) {
+    return TravelReminder(
+      id: json['id'] as int,
+      reservationId: json['reservationId'] as int,
+      title: json['title'] as String,
+      description: json['description'] as String,
+      scheduledTime: json['scheduledTime'] as int,
+    );
+  }
+}
+
+
+class ReminderStorage {
+  static const MethodChannel _channel =
+  MethodChannel('com.example.flightsystem/flymate');
+
+  static Future<List<TravelReminder>> loadReminders() async {
+    final String? savedJson =
+    await _channel.invokeMethod<String>('loadReminders');
+
+    if (savedJson == null || savedJson.isEmpty) {
+      return [];
+    }
+
+    final List<dynamic> decoded = jsonDecode(savedJson);
+
+    return decoded
+        .map((item) => TravelReminder.fromJson(
+      Map<String, dynamic>.from(item),
+    ))
+        .toList();
+  }
+
+  static Future<void> saveReminders(
+      List<TravelReminder> reminders) async {
+    final String encoded = jsonEncode(
+      reminders.map((reminder) => reminder.toJson()).toList(),
+    );
+
+    await _channel.invokeMethod<void>(
+      'saveReminders',
+      {'reminders': encoded},
+    );
+  }
+}
+
 // storage manager
 
 
@@ -1882,3 +1960,1132 @@ class _PackingChecklistScreenState
     );
   }
 }
+
+class ReminderPlannerScreen extends StatefulWidget {
+  final List<dynamic> flights;
+
+  const ReminderPlannerScreen({
+    super.key,
+    required this.flights,
+  });
+
+  @override
+  State<ReminderPlannerScreen> createState() =>
+      _ReminderPlannerScreenState();
+}
+
+class _ReminderPlannerScreenState extends State<ReminderPlannerScreen> {
+  static const MethodChannel _channel =
+  MethodChannel('com.example.flightsystem/flymate');
+
+  List<TravelReminder> _reminders = [];
+  int? _selectedReservationId;
+  bool _isLoading = true;
+  bool _isSaving = false;
+
+  final List<Map<String, dynamic>> _templates = [
+  {
+  'title': 'Prepare travel documents',
+  'description': 'Check your passport, ID, and travel documents.',
+  'hoursBefore': 48,
+  'icon': Icons.description_outlined,
+},
+{
+'title': 'Online check-in',
+'description': 'Complete your airline online check-in.',
+'hoursBefore': 24,
+'icon': Icons.flight_takeoff_rounded,
+},
+{
+'title': 'Pack your luggage',
+'description': 'Make sure your luggage is ready.',
+'hoursBefore': 24,
+'icon': Icons.luggage_outlined,
+},
+{
+'title': 'Leave for the airport',
+'description': "It's time to head to the airport.",
+'hoursBefore': 3,
+'icon': Icons.local_taxi_outlined,
+},
+];
+
+@override
+void initState() {
+  super.initState();
+
+  if (widget.flights.isNotEmpty) {
+    final firstFlight =
+    Map<String, dynamic>.from(widget.flights.first as Map);
+    _selectedReservationId =
+        (firstFlight['reservationId'] as num).toInt();
+  }
+
+  _loadReminders();
+}
+  Future<void> _loadReminders() async {
+    try {
+      final reminders = await ReminderStorage.loadReminders();
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+
+      // Keep only reminders that haven't fired yet.
+      final activeReminders = reminders
+          .where((reminder) => reminder.scheduledTime > now)
+          .toList();
+
+      // Update persistent storage if expired reminders were found.
+      if (activeReminders.length != reminders.length) {
+        await ReminderStorage.saveReminders(activeReminders);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _reminders = activeReminders;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() => _isLoading = false);
+      _showMessage('Could not load your reminders.');
+    }
+  }
+
+Map<String, dynamic> _flightMap(dynamic flight) {
+  return Map<String, dynamic>.from(flight as Map);
+}
+
+Map<String, dynamic>? get _selectedFlight {
+  for (final flight in widget.flights) {
+    final map = _flightMap(flight);
+    if ((map['reservationId'] as num).toInt() ==
+        _selectedReservationId) {
+      return map;
+    }
+  }
+  return null;
+}
+
+DateTime? get _departureDate {
+  final flight = _selectedFlight;
+  if (flight == null) return null;
+
+  final timestamp = (flight['departureTime'] as num).toInt();
+  return DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
+}
+
+List<TravelReminder> get _selectedReminders {
+  return _reminders
+      .where((r) => r.reservationId == _selectedReservationId)
+      .toList()
+    ..sort((a, b) => a.scheduledTime.compareTo(b.scheduledTime));
+}
+
+void _showMessage(String message) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(message)),
+  );
+}
+
+Future<void> _saveReminder(TravelReminder reminder) async {
+  if (_isSaving) return;
+
+  setState(() => _isSaving = true);
+
+  try {
+    // Save the reminder list locally first.
+    final index = _reminders.indexWhere((r) => r.id == reminder.id);
+
+    if (index == -1) {
+      _reminders.add(reminder);
+    } else {
+      _reminders[index] = reminder;
+    }
+
+    await ReminderStorage.saveReminders(_reminders);
+
+    // Ask Android to schedule the actual notification.
+    await _channel.invokeMethod('requestNotificationPermission');
+
+    final exactAlarmAllowed =
+        await _channel.invokeMethod<bool>('checkExactAlarmPermission') ??
+            false;
+
+    if (!exactAlarmAllowed) {
+      await _channel.invokeMethod('openExactAlarmSettings');
+      _showMessage(
+        'Allow exact alarms in Settings, then return and save this reminder again.',
+      );
+      return;
+    }
+
+    await _channel.invokeMethod('scheduleReminder', {
+      'reminderId': reminder.id,
+      'reservationId': reminder.reservationId,
+      'title': reminder.title,
+      'description': reminder.description,
+      'triggerAtMillis': reminder.scheduledTime,
+    });
+
+    if (mounted) {
+      setState(() {});
+      _showMessage('Reminder saved and scheduled!');
+    }
+  } on PlatformException catch (e) {
+    _showMessage(e.message ?? 'Could not schedule this reminder.');
+  } catch (e) {
+    _showMessage('Something went wrong while saving the reminder.');
+  } finally {
+    if (mounted) {
+      setState(() => _isSaving = false);
+    }
+  }
+}
+
+Future<void> _addTemplate(Map<String, dynamic> template) async {
+  final departure = _departureDate;
+
+  if (departure == null || _selectedReservationId == null) return;
+
+  final scheduledTime = departure.subtract(
+    Duration(hours: template['hoursBefore'] as int),
+  );
+
+  if (!scheduledTime.isAfter(DateTime.now())) {
+    _showMessage(
+      'This reminder time has already passed for this flight.',
+    );
+    return;
+  }
+
+  final reminder = TravelReminder(
+    id: DateTime.now().millisecondsSinceEpoch.remainder(2147483647),
+    reservationId: _selectedReservationId!,
+    title: template['title'] as String,
+    description: template['description'] as String,
+    scheduledTime: scheduledTime.millisecondsSinceEpoch,
+  );
+
+  await _saveReminder(reminder);
+}
+
+Future<void> _showReminderDialog({TravelReminder? existing}) async {
+  final titleController =
+  TextEditingController(text: existing?.title ?? '');
+  final descriptionController =
+  TextEditingController(text: existing?.description ?? '');
+
+  DateTime selectedDateTime = existing == null
+      ? DateTime.now().add(const Duration(hours: 1))
+      : DateTime.fromMillisecondsSinceEpoch(
+    existing.scheduledTime,
+  ).toLocal();
+
+  final formKey = GlobalKey<FormState>();
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      return StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: Text(
+              existing == null ? 'Create Reminder' : 'Edit Reminder',
+              style: const TextStyle(
+                color: FlyMateColors.ocean,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            content: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: titleController,
+                      decoration: const InputDecoration(
+                        labelText: 'Reminder title',
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (value) =>
+                      value == null || value.trim().isEmpty
+                          ? 'Enter a title'
+                          : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: descriptionController,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Description',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(
+                        Icons.calendar_month_rounded,
+                        color: FlyMateColors.teal,
+                      ),
+                      title: const Text('Date'),
+                      subtitle: Text(
+                        '${selectedDateTime.day.toString().padLeft(2, '0')}/'
+                            '${selectedDateTime.month.toString().padLeft(2, '0')}/'
+                            '${selectedDateTime.year}',
+                      ),
+                      onTap: () async {
+                        final date = await showDatePicker(
+                          context: context,
+                          initialDate: selectedDateTime,
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(
+                            const Duration(days: 730),
+                          ),
+                        );
+
+                        if (date != null) {
+                          setDialogState(() {
+                            selectedDateTime = DateTime(
+                              date.year,
+                              date.month,
+                              date.day,
+                              selectedDateTime.hour,
+                              selectedDateTime.minute,
+                            );
+                          });
+                        }
+                      },
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(
+                        Icons.access_time_rounded,
+                        color: FlyMateColors.teal,
+                      ),
+                      title: const Text('Time'),
+                      subtitle: Text(
+                        TimeOfDay.fromDateTime(selectedDateTime)
+                            .format(context),
+                      ),
+                      onTap: () async {
+                        final time = await showTimePicker(
+                          context: context,
+                          initialTime:
+                          TimeOfDay.fromDateTime(selectedDateTime),
+                        );
+
+                        if (time != null) {
+                          setDialogState(() {
+                            selectedDateTime = DateTime(
+                              selectedDateTime.year,
+                              selectedDateTime.month,
+                              selectedDateTime.day,
+                              time.hour,
+                              time.minute,
+                            );
+                          });
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  if (!formKey.currentState!.validate()) return;
+
+                  if (!selectedDateTime.isAfter(DateTime.now())) {
+                    _showMessage('Choose a future date and time.');
+                    return;
+                  }
+
+                  final reminder = TravelReminder(
+                    id: existing?.id ??
+                        DateTime.now()
+                            .millisecondsSinceEpoch
+                            .remainder(2147483647),
+                    reservationId: _selectedReservationId!,
+                    title: titleController.text.trim(),
+                    description: descriptionController.text.trim(),
+                    scheduledTime:
+                    selectedDateTime.millisecondsSinceEpoch,
+                  );
+
+                  Navigator.pop(dialogContext);
+
+                  if (existing != null) {
+                    await _cancelNativeReminder(existing.id);
+                  }
+
+                  await _saveReminder(reminder);
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    titleController.dispose();
+    descriptionController.dispose();
+  });
+}
+
+Future<void> _cancelNativeReminder(int reminderId) async {
+  try {
+    await _channel.invokeMethod(
+      'cancelReminder',
+      {'reminderId': reminderId},
+    );
+  } catch (_) {
+    // The local reminder can still be removed if cancellation fails.
+  }
+}
+
+Future<void> _deleteReminder(TravelReminder reminder) async {
+  await _cancelNativeReminder(reminder.id);
+
+  setState(() {
+    _reminders.removeWhere((r) => r.id == reminder.id);
+  });
+
+  await ReminderStorage.saveReminders(_reminders);
+  _showMessage('Reminder deleted.');
+}
+
+String _formatDateTime(int timestamp) {
+  final date = DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
+
+  final dateText =
+      '${date.day.toString().padLeft(2, '0')}/'
+      '${date.month.toString().padLeft(2, '0')}/'
+      '${date.year}';
+
+  final timeText = TimeOfDay.fromDateTime(date).format(context);
+
+  return '$dateText at $timeText';
+}
+
+@override
+Widget build(BuildContext context) {
+  final flight = _selectedFlight;
+  final departure = _departureDate;
+
+  return Scaffold(
+    appBar: AppBar(
+      title: const Text(
+        'Travel Reminders',
+        style: TextStyle(
+          color: FlyMateColors.ocean,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      backgroundColor: FlyMateColors.background,
+      foregroundColor: FlyMateColors.ocean,
+      elevation: 0,
+    ),
+    floatingActionButton: widget.flights.isEmpty
+        ? null
+        : FloatingActionButton.extended(
+      onPressed: _isSaving ? null : () => _showReminderDialog(),
+      backgroundColor: FlyMateColors.teal,
+      foregroundColor: Colors.white,
+      icon: const Icon(Icons.add_rounded),
+      label: const Text('Custom reminder'),
+    ),
+    body: _isLoading
+        ? const Center(child: CircularProgressIndicator())
+        : widget.flights.isEmpty
+        ? const Center(
+      child: Padding(
+        padding: EdgeInsets.all(24),
+        child: Text(
+          'You need an upcoming flight to create travel reminders.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: FlyMateColors.textSecondary,
+            fontSize: 15,
+          ),
+        ),
+      ),
+    )
+        : ListView(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
+      children: [
+        if (widget.flights.length > 1) ...[
+          const Text(
+            'Choose your flight',
+            style: TextStyle(
+              color: FlyMateColors.ocean,
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<int>(
+            initialValue: _selectedReservationId,
+            isExpanded: true,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+            items: widget.flights.map((item) {
+              final map = _flightMap(item);
+              return DropdownMenuItem<int>(
+                value: (map['reservationId'] as num).toInt(),
+                child: Text(
+                  map['destination']?.toString() ?? 'Flight',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              );
+            }).toList(),
+            onChanged: (value) {
+              setState(() => _selectedReservationId = value);
+            },
+          ),
+          const SizedBox(height: 18),
+        ],
+        if (flight != null && departure != null)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: FlyMateColors.ocean,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'REMINDERS FOR YOUR FLIGHT',
+                  style: TextStyle(
+                    color: FlyMateColors.sky,
+                    fontSize: 11,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  flight['destination']?.toString() ?? 'Destination',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'Departure: ${_formatDateTime(departure.millisecondsSinceEpoch)}',
+                  style: const TextStyle(
+                    color: FlyMateColors.sky,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 24),
+        const Text(
+          'Suggested reminders',
+          style: TextStyle(
+            color: FlyMateColors.ocean,
+            fontSize: 19,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Add a reminder based on your flight departure.',
+          style: TextStyle(
+            color: FlyMateColors.textSecondary,
+            fontSize: 13,
+          ),
+        ),
+        const SizedBox(height: 12),
+        ..._templates.map((template) {
+          final hours = template['hoursBefore'] as int;
+
+          return Card(
+            color: Colors.white,
+            elevation: 0,
+            margin: const EdgeInsets.only(bottom: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(
+                color: Color(0xFFE7EEF3),
+              ),
+            ),
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: FlyMateColors.sky,
+                child: Icon(
+                  template['icon'] as IconData,
+                  color: FlyMateColors.ocean,
+                ),
+              ),
+              title: Text(
+                template['title'] as String,
+                style: const TextStyle(
+                  color: FlyMateColors.ocean,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text('$hours hours before departure'),
+              trailing: IconButton(
+                tooltip: 'Add reminder',
+                onPressed: _isSaving
+                    ? null
+                    : () => _addTemplate(template),
+                icon: const Icon(
+                  Icons.add_circle_outline_rounded,
+                  color: FlyMateColors.teal,
+                ),
+              ),
+            ),
+          );
+        }),
+        const SizedBox(height: 18),
+        const Text(
+          'Your reminders',
+          style: TextStyle(
+            color: FlyMateColors.ocean,
+            fontSize: 19,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (_selectedReminders.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Text(
+              'No reminders for this flight yet. Add a suggestion or create your own.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: FlyMateColors.textSecondary,
+              ),
+            ),
+          ),
+        ..._selectedReminders.map((reminder) {
+          return Card(
+            color: Colors.white,
+            elevation: 0,
+            margin: const EdgeInsets.only(bottom: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(
+                color: Color(0xFFE7EEF3),
+              ),
+            ),
+            child: ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: FlyMateColors.sand,
+                child: Icon(
+                  Icons.notifications_active_outlined,
+                  color: FlyMateColors.ocean,
+                ),
+              ),
+              title: Text(
+                reminder.title,
+                style: const TextStyle(
+                  color: FlyMateColors.ocean,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                '${_formatDateTime(reminder.scheduledTime)}\n'
+                    '${reminder.description}',
+              ),
+              isThreeLine: true,
+              trailing: PopupMenuButton<String>(
+                onSelected: (value) {
+                  if (value == 'edit') {
+                    _showReminderDialog(existing: reminder);
+                  } else if (value == 'delete') {
+                    _deleteReminder(reminder);
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Text('Edit'),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text('Delete'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    ),
+  );
+}
+}
+
+
+//journals
+
+class TravelJournalScreen extends StatefulWidget {
+  const TravelJournalScreen({super.key});
+
+  @override
+  State<TravelJournalScreen> createState() =>
+      _TravelJournalScreenState();
+}
+
+class _TravelJournalScreenState extends State<TravelJournalScreen> {
+  static const MethodChannel _channel =
+  MethodChannel('com.example.flightsystem/flymate');
+
+  List<Map<String, dynamic>> _entries = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEntries();
+  }
+
+  Future<void> _loadEntries() async {
+    try {
+      final saved =
+      await _channel.invokeMethod<String>('loadJournal');
+
+      final List<dynamic> decoded =
+      saved == null || saved.isEmpty ? [] : jsonDecode(saved);
+
+      if (!mounted) return;
+
+      setState(() {
+        _entries = decoded
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      _message('Could not load journal entries.');
+    }
+  }
+
+  Future<void> _saveEntries() async {
+    await _channel.invokeMethod('saveJournal', {
+      'entries': jsonEncode(_entries),
+    });
+  }
+
+  void _message(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _showEntryDialog({Map<String, dynamic>? existing}) async {
+    final titleController =
+    TextEditingController(text: existing?['title'] ?? '');
+    final destinationController =
+    TextEditingController(text: existing?['destination'] ?? '');
+    final notesController =
+    TextEditingController(text: existing?['notes'] ?? '');
+
+    DateTime selectedDate = existing == null
+        ? DateTime.now()
+        : DateTime.fromMillisecondsSinceEpoch(
+      existing['date'] as int,
+    );
+
+    final formKey = GlobalKey<FormState>();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text(
+                existing == null ? 'New Travel Memory' : 'Edit Memory',
+                style: const TextStyle(
+                  color: FlyMateColors.ocean,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              content: Form(
+                key: formKey,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextFormField(
+                        controller: titleController,
+                        decoration: const InputDecoration(
+                          labelText: 'Memory title',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (value) =>
+                        value == null || value.trim().isEmpty
+                            ? 'Enter a title'
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: destinationController,
+                        decoration: const InputDecoration(
+                          labelText: 'Destination',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (value) =>
+                        value == null || value.trim().isEmpty
+                            ? 'Enter a destination'
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.calendar_month_rounded,
+                          color: FlyMateColors.teal,
+                        ),
+                        title: const Text('Travel date'),
+                        subtitle: Text(
+                          '${selectedDate.day.toString().padLeft(2, '0')}/'
+                              '${selectedDate.month.toString().padLeft(2, '0')}/'
+                              '${selectedDate.year}',
+                        ),
+                        onTap: () async {
+                          final date = await showDatePicker(
+                            context: context,
+                            initialDate: selectedDate,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime.now().add(
+                              const Duration(days: 3650),
+                            ),
+                          );
+
+                          if (date != null) {
+                            setDialogState(() {
+                              selectedDate = date;
+                            });
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      TextFormField(
+                        controller: notesController,
+                        maxLines: 4,
+                        decoration: const InputDecoration(
+                          labelText: 'Your memories and notes',
+                          hintText: 'What made this trip special?',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    if (!formKey.currentState!.validate()) return;
+
+                    final entry = <String, dynamic>{
+                      'id': existing?['id'] ??
+                          DateTime.now().microsecondsSinceEpoch,
+                      'title': titleController.text.trim(),
+                      'destination': destinationController.text.trim(),
+                      'notes': notesController.text.trim(),
+                      'date': selectedDate.millisecondsSinceEpoch,
+                    };
+
+                    Navigator.pop(dialogContext);
+
+                    setState(() {
+                      if (existing == null) {
+                        _entries.insert(0, entry);
+                      } else {
+                        final index = _entries.indexWhere(
+                              (item) => item['id'] == existing['id'],
+                        );
+                        if (index != -1) {
+                          _entries[index] = entry;
+                        }
+                      }
+                    });
+
+                    try {
+                      await _saveEntries();
+                      if (mounted) {
+                        _message(existing == null
+                            ? 'Memory saved!'
+                            : 'Memory updated!');
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        _message('Could not save this memory.');
+                      }
+                    }
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      titleController.dispose();
+      destinationController.dispose();
+      notesController.dispose();
+    });
+  }
+
+  Future<void> _deleteEntry(Map<String, dynamic> entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete memory?'),
+        content: const Text(
+          'This travel memory will be permanently deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final oldEntries = List<Map<String, dynamic>>.from(_entries);
+
+    setState(() {
+      _entries.removeWhere((item) => item['id'] == entry['id']);
+    });
+
+    try {
+      await _saveEntries();
+      if (mounted) _message('Memory deleted.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _entries = oldEntries);
+      _message('Could not delete this memory.');
+    }
+  }
+
+  String _formatDate(int timestamp) {
+    final date = DateTime.fromMillisecondsSinceEpoch(timestamp);
+    return '${date.day.toString().padLeft(2, '0')}/'
+        '${date.month.toString().padLeft(2, '0')}/'
+        '${date.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Travel Journal',
+          style: TextStyle(
+            color: FlyMateColors.ocean,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        backgroundColor: FlyMateColors.background,
+        foregroundColor: FlyMateColors.ocean,
+        elevation: 0,
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showEntryDialog(),
+        backgroundColor: FlyMateColors.teal,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('New Memory'),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _entries.isEmpty
+          ? Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.auto_stories_rounded,
+                size: 65,
+                color: FlyMateColors.teal,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Your travel story starts here!',
+                style: TextStyle(
+                  color: FlyMateColors.ocean,
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Save your favorite destinations, '
+                    'special moments, and travel memories.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: FlyMateColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      )
+          : ListView.builder(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
+        itemCount: _entries.length,
+        itemBuilder: (context, index) {
+          final entry = _entries[index];
+
+          return Card(
+            color: Colors.white,
+            elevation: 0,
+            margin: const EdgeInsets.only(bottom: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: const BorderSide(
+                color: Color(0xFFE7EEF3),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const CircleAvatar(
+                        backgroundColor: FlyMateColors.sky,
+                        child: Icon(
+                          Icons.flight_rounded,
+                          color: FlyMateColors.ocean,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment:
+                          CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              entry['title'] as String,
+                              style: const TextStyle(
+                                color: FlyMateColors.ocean,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            Text(
+                              entry['destination'] as String,
+                              style: const TextStyle(
+                                color: FlyMateColors.teal,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        onSelected: (value) {
+                          if (value == 'edit') {
+                            _showEntryDialog(existing: entry);
+                          } else if (value == 'delete') {
+                            _deleteEntry(entry);
+                          }
+                        },
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text('Edit'),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.calendar_today_rounded,
+                        size: 15,
+                        color: FlyMateColors.textSecondary,
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        _formatDate(entry['date'] as int),
+                        style: const TextStyle(
+                          color: FlyMateColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if ((entry['notes'] as String).isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      entry['notes'] as String,
+                      style: const TextStyle(
+                        color: FlyMateColors.ocean,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+
