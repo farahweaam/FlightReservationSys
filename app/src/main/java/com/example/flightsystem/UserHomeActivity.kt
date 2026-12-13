@@ -28,7 +28,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.ui.graphics.Color
-
+import io.flutter.embedding.android.FlutterActivity
 
 class UserHomeActivity : ComponentActivity() {
 
@@ -138,7 +138,29 @@ fun UserHomeScreen(userId: Int,
                 }
             }
         }
-    }
+    },
+        floatingActionButton = {
+            if (selectedFlight == null) {
+                ExtendedFloatingActionButton(
+
+                    onClick = {
+                        val intent = Intent(context, FlyMateActivity::class.java)
+                        intent.putExtra(FlyMateActivity.EXTRA_USER_ID, userId)
+                        context.startActivity(intent)
+                    },
+
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Flight,
+                            contentDescription = "FlyMate"
+                        )
+                    },
+                    text = {
+                        Text("FlyMate")
+                    }
+                )
+            }
+        }
 
     ) { innerPadding ->
         Box(

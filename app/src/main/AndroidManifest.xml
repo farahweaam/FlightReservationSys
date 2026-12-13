@@ -43,6 +43,15 @@
             android:name=".ProfileActivity"
             android:exported="false" />
 
+
+        <activity
+            android:name=".FlyMateActivity"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
+
+
     </application>
 
 </manifest>

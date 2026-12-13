@@ -37,6 +37,13 @@ interface ReservationDao {
 
 
 
+    @Query("""SELECT reservations.* FROM reservations INNER JOIN flights ON reservations.flightId = flights.id WHERE reservations.userId = :uid AND flights.departure_time > :currentTime ORDER BY flights.departure_time ASC""")
+    suspend fun getUpcomingReservationsForUser(
+        uid: Int,
+        currentTime: Long
+    ): List<Reservation>
+
+
 
 
 }
