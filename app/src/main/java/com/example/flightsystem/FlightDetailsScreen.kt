@@ -580,81 +580,31 @@ fun FlightDetailsScreen(
 
                         try {
 
-                            val existingReservation =
-                                withContext(Dispatchers.IO) {
+                            val result = withContext(Dispatchers.IO) {
+                                BookingService(db.reservationDao())
+                                    .book(userId, flight, selectedClass, seatToBook)
+                            }
 
-                                    db.reservationDao()
-                                        .getReservationByUserAndFlight(
-                                            userId,
-                                            flight.id
-                                        )
+                            when (result) {
+                                BookingResult.ALREADY_BOOKED ->
+                                    message = "You have already booked this flight."
+
+                                BookingResult.SEAT_TAKEN -> {
+                                    reservedSeats = withContext(Dispatchers.IO) {
+                                        db.reservationDao().getReservedSeats(flight.id).toSet()
+                                    }
+                                    selectedSeat = null
+                                    message = "Sorry, this seat has just been reserved. Please choose another seat."
                                 }
 
-
-                            if (existingReservation != null) {
-
-                                message =
-                                    "You have already booked this flight."
-
-                            } else {
-
-                                val seatAlreadyReserved =
-                                    withContext(Dispatchers.IO) {
-
-                                        seatToBook in db.reservationDao()
-                                            .getReservedSeats(flight.id)
-                                    }
-
-
-                                if (seatAlreadyReserved) {
-
-                                    reservedSeats =
-                                        withContext(Dispatchers.IO) {
-
-                                            db.reservationDao()
-                                                .getReservedSeats(flight.id)
-                                                .toSet()
-                                        }
-
-                                    selectedSeat = null
-
-                                    message =
-                                        "Sorry, this seat has just been reserved. Please choose another seat."
-
-                                } else {
-
-                                    withContext(Dispatchers.IO) {
-
-                                        db.reservationDao()
-                                            .insertReservation(
-                                                Reservation(
-                                                    userId = userId,
-                                                    flightId = flight.id,
-                                                    classType = selectedClass,
-                                                    price = price,
-                                                    seatNumber = seatToBook
-                                                )
-                                            )
-                                    }
-
-
+                                BookingResult.SUCCESS -> {
                                     if (fromChatbot) {
-
-                                        val reservation =
-                                            withContext(Dispatchers.IO) {
-
-                                                db.reservationDao()
-                                                    .getLastReservationByUserID(userId)
-                                            }
-
-                                        if (reservation != null) {
-                                            onReservationComplete(reservation)
+                                        val reservation = withContext(Dispatchers.IO) {
+                                            db.reservationDao().getLastReservationByUserID(userId)
                                         }
-
+                                        if (reservation != null) onReservationComplete(reservation)
                                     } else {
-
-                                        message =
-                                            "Reservation created successfully!"
+                                        message = "Reservation created successfully!"
                                     }
                                 }
                             }
